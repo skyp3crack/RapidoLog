@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RapidoLog | Logistics &amp; Fintech Orchestrator — Live Demo</title>
+  <meta name="description" content="Interactive demo of RapidoLog: a .NET 10 logistics orchestrator with a payment saga, Polly resilience, AI address extraction, SignalR and rate limiting.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%9A%80%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">🚀</span><div><h1>RapidoLog</h1><p>High-concurrency logistics &amp; fintech orchestrator</p></div></div>
+    <div class="top-actions">
+      <span class="pill live"><i></i> Live demo — services simulated in your browser</span>
+      <button id="reset" class="btn ghost">Reset demo</button>
+      <a class="btn ghost" id="portfolio" href="https://my-portfolio-khalif-amin.vercel.app/projects">← Portfolio</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card guide" aria-labelledby="guide-title">
+      <div class="card-head"><h2 id="guide-title">How to try this demo</h2><span class="muted" id="guide-progress"></span></div>
+      <p class="muted">RapidoLog is a backend system (no UI of its own): a shipment can't be dispatched until a bank confirms payment. This page runs the real business logic in your browser so you can watch it work. Follow the steps — they tick off as you go.</p>
+      <ol id="steps" class="steps"></ol>
+    </section>
+
+    <div class="grid">
+      <div class="col">
+        <section class="card" id="create-card">
+          <div class="card-head"><h2><span class="num">1</span> Create a shipment</h2><code class="route">POST /api/shipments</code></div>
+          <p class="muted">Pick a messy, real-world Malaysian address (or type your own) and press Create. The AI service cleans it up, then the PayNet/DuitNow gateway returns a payment link.</p>
+          <div class="chips" id="samples" aria-label="Sample addresses"></div>
+          <form id="create-form" autocomplete="off">
+            <label>Origin <input id="origin" value="Kuala Lumpur" required></label>
+            <label>Destination (raw text) <textarea id="destination" rows="3" required></textarea></label>
+            <label>Tenant ID <input id="tenant" value="d3b07384-d9a0-4e9a-8f1a-1b0c5e8b9a7f" required pattern="[0-9a-fA-F\-]{36}"></label>
+            <button class="btn primary" id="create-btn" type="submit">Create shipment</button>
+          </form>
+          <div id="pipeline" class="pipeline" aria-live="polite"></div>
+          <div id="create-result" class="result" hidden></div>
+        </section>
+
+        <section class="card" id="webhook-card">
+          <div class="card-head"><h2><span class="num">2</span> Act as the bank: send a payment webhook</h2><code class="route">POST /api/webhooks/paynet</code></div>
+          <p class="muted">PayNet calls this endpoint asynchronously. <b>SUCCESS</b> moves the shipment to <i>Ready for dispatch</i>; <b>FAILED</b> cancels it (saga compensation). Send the same webhook twice to see idempotency.</p>
+          <label>PayNet reference
+            <select id="ref-select"></select>
+          </label>
+          <label>…or type a reference <input id="ref-input" placeholder="PAYNET-…" spellcheck="false"></label>
+          <div class="row">
+            <button class="btn ok" id="send-success">Send SUCCESS</button>
+            <button class="btn bad" id="send-failed">Send FAILED</button>
+          </div>
+          <div id="webhook-result" class="result" hidden></div>
+        </section>
+
+        <section class="card" id="rate-card">
+          <div class="card-head"><h2><span class="num">3</span> Rate limiter</h2><code class="route">FixedPolicy · 10 req / 60 s · queue 2</code></div>
+          <p class="muted">Every endpoint shares one fixed-window limiter (DDoS mitigation, RMiT-aligned). Fire a burst of 14 calls: the first 10 pass, the next 2 wait in the queue for the next window, the rest are rejected with <b>429</b>.</p>
+          <div class="gauge"><div id="gauge-fill"></div></div>
+          <div class="muted small" id="gauge-text"></div>
+          <div class="row"><button class="btn primary" id="burst">Burst test (14 calls)</button><button class="btn ghost" id="limiter-reset">Reset window</button></div>
+          <div id="burst-result" class="burst" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="card" id="ship-card">
+          <div class="card-head"><h2>Shipments &amp; payments</h2><span class="muted small">EF Core tables</span></div>
+          <div class="flow" aria-label="Shipment status flow">
+            <span class="badge s-PendingPayment">PendingPayment</span><b>→</b><span class="badge s-Paid">Paid</span><b>→</b><span class="badge s-ReadyForDispatch">ReadyForDispatch</span>
+            <span class="muted small">or</span><span class="badge s-Cancelled">Cancelled</span>
+          </div>
+          <div class="table-wrap"><table id="ship-table"><thead><tr><th>Tracking</th><th>Route</th><th>Shipment</th><th>Payment</th><th>Reference</th><th title="Subscribe to live SignalR updates">Live</th></tr></thead><tbody></tbody></table></div>
+        </section>
+
+        <section class="card" id="live-card">
+          <div class="card-head"><h2>Live tracking</h2><span class="pill conn" id="conn">SignalR · connecting…</span></div>
+          <p class="muted small">Ticking “Live” on a shipment calls <code>TrackShipment(reference)</code> on the hub. Webhooks for that reference are then pushed here as <code>ShipmentStatusUpdated</code> events — no refresh needed.</p>
+          <ul id="events" class="events"><li class="muted">No events yet. Tick “Live” on a shipment, then send its webhook.</li></ul>
+        </section>
+
+        <section class="card" id="console-card">
+          <div class="card-head"><h2>Server console</h2><button class="btn ghost small" id="clear-log">Clear</button></div>
+          <div id="log" class="log" role="log" aria-live="polite"></div>
+        </section>
+      </div>
+    </div>
+
+    <footer>
+      <p>Backend: .NET 10 · Clean Architecture · MediatR (CQRS) · Saga pattern · Polly · SignalR · EF Core · SQL Server · Python/FastAPI AI service. In this static demo the services are re-implemented in JavaScript and data is stored only in your browser. The AI address cleanup here is rule-based; the real service uses Google Gemini 2.5 Flash. Payments are simulated — no real PayNet/DuitNow calls.</p>
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
