@@ -28,4 +28,8 @@ EXPOSE 8080
 ENV ASPNETCORE_URLS=http://+:8080
 
 COPY --from=build /app/publish .
+
+# Run as the non-root user built into the aspnet image
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "RapidoLog.Api.dll"]

@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using RapidoLog.Application.Common.Interfaces;
+using System.Security.Cryptography;
 using Polly;
 
 namespace RapidoLog.Infrastructure.Services;
@@ -28,7 +29,7 @@ public class PayNetSimulatorService : IPayNetService
             {
                 throw new TimeoutException("Network Connection failed on routing switch rails.");
             }
-            var bankReference = $"PAYNET-{DateTime.UtcNow.Ticks}"; //mock bank reference number
+            var bankReference = $"PAYNET-{Convert.ToHexString(RandomNumberGenerator.GetBytes(12))}"; //mock bank reference: random, so it cannot be guessed (it doubles as the SignalR group name)
             var mockUrl = $"https://sandbox.duitnow.my/checkout?ref={bankReference}&amt={amount}"; //mock DuitNow/FPX Sandbox URL
             await Task.CompletedTask;
 

@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RapidoLog.Api.Hubs;
+using RapidoLog.Api.Security;
+using RapidoLog.Api.Validation;
 using RapidoLog.Application.Shipments.Commands;
 using RapidoLog.Infrastructure;
 using RapidoLog.Infrastructure.Persistence; 
@@ -20,19 +22,48 @@ builder.Services.AddMediatR(cfg =>
 //  Register SignalR for real-time shipment tracking
 builder.Services.AddSignalR();
 
+//  Webhook signing configuration (shared secret with PayNet)
+builder.Services.Configure<PayNetWebhookOptions>(builder.Configuration.GetSection(PayNetWebhookOptions.SectionName));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddProblemDetails();
+
+if (string.IsNullOrWhiteSpace(builder.Configuration[$"{PayNetWebhookOptions.SectionName}:Secret"]))
+{
+    // Fail closed: never start with an unauthenticated payment webhook.
+    throw new InvalidOperationException(
+        "PayNet:Webhook:Secret is not configured. Set it via user-secrets, an environment variable " +
+        "(PayNet__Webhook__Secret) or your secret store.");
+}
+
 //  Register Rate Limiting middleware (DDoS mitigation / RMiT compliance)
+//  Limits are partitioned per client IP, so one noisy client cannot exhaust everyone else's quota.
+//  Behind a reverse proxy, enable ForwardedHeaders first so RemoteIpAddress is the real client.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-    // Fixed Window: 10 requests per 60-second window per client IP
-    options.AddFixedWindowLimiter("FixedPolicy", opt =>
-    {
-        opt.PermitLimit = 10;
-        opt.Window = TimeSpan.FromSeconds(60);
-        opt.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        opt.QueueLimit = 2;
-    });
+    // Public shipment creation: 10 requests per 60 seconds per client IP
+    options.AddPolicy("FixedPolicy", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromSeconds(60),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 2
+            }));
+
+    // PayNet webhook: higher ceiling, because a bank legitimately sends bursts, but still capped
+    options.AddPolicy("WebhookPolicy", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromSeconds(60),
+                QueueLimit = 0
+            }));
 });
 
 var app = builder.Build();
@@ -44,13 +75,27 @@ using (var scope = app.Services.CreateScope())
     db.Database.Migrate();
 }
 
+//  Hide exception details outside Development (clients get a generic problem response)
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler();
+}
+
 //  Activate Rate Limiting middleware in the pipeline
 app.UseRateLimiter();
+
+//  Authenticate the webhook (HMAC signature + timestamp + size cap) before anything parses its body
+app.UseWhen(
+    ctx => ctx.Request.Path.Equals("/api/webhooks/paynet", StringComparison.OrdinalIgnoreCase),
+    branch => branch.UseMiddleware<WebhookSignatureMiddleware>());
 
 
 // The Logistics Client requests a new shipment
 app.MapPost("/api/shipments", async (CreateShipmentCommand command, IMediator mediator) =>
 {
+    var errors = RequestValidation.Validate(command);
+    if (errors.Count > 0) return Results.ValidationProblem(errors);
+
     var paymentUrl = await mediator.Send(command);  // Send the command to Phase 3's CreateShipmentCommandHandler
 
     return Results.Ok(new 
@@ -63,6 +108,9 @@ app.MapPost("/api/shipments", async (CreateShipmentCommand command, IMediator me
 //  Bank Negara / PayNet sends us an asynchronous background update (The Webhook)
 app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command, IMediator mediator, IHubContext<ShipmentTrackingHub> hubContext) =>
 {
+    var errors = RequestValidation.Validate(command);
+    if (errors.Count > 0) return Results.ValidationProblem(errors);
+
     var success = await mediator.Send(command);  //  ProcessPaymentWebHookCommandHandler (The Saga)
     if (success)
     {
@@ -78,7 +126,7 @@ app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command,
     }
         
     return Results.BadRequest(new { Error = "Invalid transaction reference or shipment not found." });
-}).RequireRateLimiting("FixedPolicy");
+}).RequireRateLimiting("WebhookPolicy");
 
 //  Map SignalR hub for real-time shipment tracking
 app.MapHub<ShipmentTrackingHub>("/hubs/shipment-tracking");
