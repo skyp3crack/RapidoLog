@@ -47,10 +47,14 @@ public class ProcessPaymentWebHookCommandHandler : IRequestHandler<ProcessPaymen
             shipment.MarkAsPaid();
             shipment.MarkAsReadyForDispatch(); //trigger the logistics pipeline
         }
-        else
+        else if(request.Status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
         {
             transaction.MarkAsFailed();
             shipment.CancelShipment();
+        }
+        else
+        {
+            return false; //unknown status must never cancel a shipment
         }
 
         await _context.SaveChangesAsync(cancellationToken); //save the final state

@@ -174,7 +174,8 @@ RapidoLog is designed with awareness of Malaysia's **Risk Management in Technolo
 | **Resilience & Availability**       | Polly retry policies with exponential backoff (2s → 4s → 8s) for payment gateway calls |
 | **Transaction Integrity**           | Saga pattern with idempotency checks preventing duplicate webhook processing |
 | **Audit Trail Readiness**           | Every `PaymentTransaction` is persisted with a unique `PayNetReference` for reconciliation |
-| **DDoS / Abuse Prevention**         | Fixed-window rate limiting (10 req/60s per endpoint) via native .NET middleware |
+| **DDoS / Abuse Prevention**         | Fixed-window rate limiting per client IP (10 req/60s on shipments, 60 req/60s on the webhook) via native .NET middleware |
+| **Webhook Authenticity**            | HMAC-SHA256 signature + timestamp check, constant-time comparison, 8 KB body cap |
 | **Separation of Concerns**          | Clean Architecture enforces strict boundary between business logic and infrastructure |
 
 ### Security & Cryptography Readiness
@@ -185,6 +186,10 @@ RapidoLog is designed with awareness of Malaysia's **Risk Management in Technolo
 | **Post-Quantum Cryptography (PQC)**     | 🟡 Architecture-Ready | Clean separation allows drop-in PQC transport layers |
 | **Environment Variable Isolation**      | ✅ Implemented  | `.env` files with `.gitignore` exclusion for API keys |
 | **Connection String Security**          | ✅ Implemented  | Externalized via `appsettings.json` configuration binding |
+| **Webhook Signing**                     | ✅ Implemented  | `X-PayNet-Signature` / `X-PayNet-Timestamp`; the app refuses to start without `PayNet:Webhook:Secret` |
+| **Input Validation**                    | ✅ Implemented  | Length/format checks on both endpoints and on SignalR group names; only `SUCCESS` / `FAILED` statuses accepted |
+| **Unguessable References**              | ✅ Implemented  | PayNet references use 96 random bits (they double as the SignalR group name) |
+| **Container Hardening**                 | ✅ Implemented  | API runs as non-root; SQL Server port bound to localhost; no passwords committed |
 
 ---
 
@@ -219,13 +224,22 @@ Update the connection string in `RapidoLog.Api/appsettings.json` to match your S
 }
 ```
 
-### 3. Apply EF Core Migrations
+### 3. Set the Webhook Secret
+
+The API refuses to start without a shared webhook secret. In Development, `appsettings.Development.json` ships a throwaway value. For anything else, set your own:
+
+```bash
+dotnet user-secrets set "PayNet:Webhook:Secret" "$(openssl rand -hex 32)" --project RapidoLog.Api
+# or, in containers / CI:  PayNet__Webhook__Secret=<value>
+```
+
+### 4. Apply EF Core Migrations
 
 ```bash
 dotnet ef database update --project RapidoLog.Infrastructure --startup-project RapidoLog.Api
 ```
 
-### 4. Run the .NET API
+### 5. Run the .NET API
 
 ```bash
 cd RapidoLog.Api
@@ -234,7 +248,7 @@ dotnet watch
 
 > The API will start on `http://localhost:5000` (or the port configured in `launchSettings.json`).
 
-### 5. Set Up the AI Microservice
+### 6. Set Up the AI Microservice
 
 ```bash
 cd RapidoLog.AiService
@@ -248,7 +262,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 6. Configure the Gemini API Key
+### 7. Configure the Gemini API Key
 
 Create a `.env` file in the `RapidoLog.AiService/` directory:
 
@@ -256,7 +270,7 @@ Create a `.env` file in the `RapidoLog.AiService/` directory:
 GEMINI_API_KEY=your_google_gemini_api_key_here
 ```
 
-### 7. Run the AI Microservice
+### 8. Run the AI Microservice
 
 ```bash
 uvicorn main:app --host 127.0.0.1 --port 8000 --reload
@@ -267,6 +281,7 @@ uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ### 🐳 Alternative: Run Everything with Docker Compose
 
 ```bash
+cp .env.example .env     # then edit .env: set MSSQL_SA_PASSWORD and PAYNET_WEBHOOK_SECRET
 docker compose up --build
 ```
 
@@ -281,7 +296,7 @@ docker compose up --build
 | Method | Endpoint                       | Description                                             | Request Body                                                                 |
 | ------ | ------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `POST` | `/api/shipments`               | Create a new shipment & initiate payment                | `{ "origin": "string", "destination": "string", "tenantId": "guid" }`       |
-| `POST` | `/api/webhooks/paynet`         | Receive PayNet/DuitNow async payment webhook            | `{ "payNetReference": "string", "status": "SUCCESS \| FAILED" }`            |
+| `POST` | `/api/webhooks/paynet`         | Receive PayNet/DuitNow async payment webhook (**signed**, see below) | `{ "payNetReference": "string", "status": "SUCCESS \| FAILED" }`            |
 | `WS`   | `/hubs/shipment-tracking`      | SignalR WebSocket hub for real-time shipment tracking    | Connect via SignalR client SDK                                               |
 
 ### Python AI Microservice
@@ -307,19 +322,25 @@ curl -X POST http://localhost:5000/api/shipments \
 ```json
 {
   "message": "Shipment created successfully. Pending Payment.",
-  "payNetUrl": "https://sandbox.duitnow.my/checkout?ref=PAYNET-638123456789&amt=15.00"
+  "payNetUrl": "https://sandbox.duitnow.my/checkout?ref=PAYNET-3F9A1C07B2D4E5F6A7B8C9D0&amt=15.00"
 }
 ```
 
 ### Example — PayNet Webhook Callback
 
+Webhooks must be signed. The signature is `HMAC-SHA256(secret, "<unix-seconds>.<raw body>")`, hex-encoded and prefixed with `sha256=`. Requests with a missing, wrong or stale (> 5 min) signature get `401`.
+
 ```bash
+SECRET="dev-only-webhook-secret-do-not-use-in-production"   # your PayNet:Webhook:Secret
+BODY='{"payNetReference":"PAYNET-3F9A1C07B2D4E5F6A7B8C9D0","status":"SUCCESS"}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
+
 curl -X POST http://localhost:5000/api/webhooks/paynet \
   -H "Content-Type: application/json" \
-  -d '{
-    "payNetReference": "PAYNET-638123456789",
-    "status": "SUCCESS"
-  }'
+  -H "X-PayNet-Timestamp: $TS" \
+  -H "X-PayNet-Signature: sha256=$SIG" \
+  -d "$BODY"
 ```
 
 **Response:**
@@ -341,6 +362,8 @@ RapidoLog/
 │
 ├── RapidoLog.Api/                    # Presentation Layer — Minimal API endpoints
 │   ├── Program.cs                    # App bootstrap, DI wiring, rate limiting, SignalR, routes
+│   ├── Security/                     # Webhook HMAC signing, options and middleware
+│   ├── Validation/                   # Request validation for public endpoints
 │   ├── Hubs/
 │   │   └── ShipmentTrackingHub.cs    # SignalR hub for real-time shipment status streaming
 │   ├── appsettings.json              # Configuration & connection strings
@@ -392,7 +415,8 @@ RapidoLog/
 ## 🗺️ Roadmap
 
 - [x] **Docker Compose** — Containerized multi-service deployment (API + AI + SQL Server)
-- [x] **Rate Limiting** — Native .NET fixed-window rate limiter on all endpoints
+- [x] **Rate Limiting** — Native .NET fixed-window rate limiter, partitioned per client IP
+- [x] **API Security Hardening** — Signed webhooks, input validation, unguessable references, non-root container
 - [x] **Real-Time Streaming** — SignalR hub for live shipment status push notifications
 - [ ] **Event Sourcing** — Full event replay capability for shipment state transitions
 - [ ] **Azure Service Bus** — Replace synchronous webhook with async message queues

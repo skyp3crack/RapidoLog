@@ -9,7 +9,8 @@ services:
       - "5001:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=RapidoLogDb-Docker;User Id=sa;Password=YourStr0ng!Pass;TrustServerCertificate=True
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=RapidoLogDb-Docker;User Id=sa;Password=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env};TrustServerCertificate=True
+      - PayNet__Webhook__Secret=${PAYNET_WEBHOOK_SECRET:?Set PAYNET_WEBHOOK_SECRET in .env}
       - AiService__BaseUrl=http://ai-service:8000
     depends_on:
       sqlserver:
@@ -37,14 +38,14 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: rapidolog-sqlserver
     ports:
-      - "14333:1433"
+      - "127.0.0.1:14333:1433"
     environment:
       - ACCEPT_EULA=Y
-      - MSSQL_SA_PASSWORD=YourStr0ng!Pass
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
     volumes:
       - sqlserver-data:/var/opt/mssql
     healthcheck:
-      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "YourStr0ng!Pass" -C -Q "SELECT 1" || exit 1
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
