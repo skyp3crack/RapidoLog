@@ -19,7 +19,13 @@ public class AppDbContext : DbContext, IAppDbContext
             .Property(s => s.TrackingNumber)
             .IsRequired()
             .HasMaxLength(50);
-            
+
+        // Optimistic concurrency: an UPDATE only applies if Status is still what was read,
+        // so two simultaneous webhooks cannot both resolve the same shipment.
+        modelBuilder.Entity<Shipment>()
+            .Property(s => s.Status)
+            .IsConcurrencyToken();
+
         modelBuilder.Entity<PaymentTransaction>()
             .Property(p => p.Amount)
             .HasColumnType("decimal(18,2)");

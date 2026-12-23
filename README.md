@@ -13,6 +13,7 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 ![SignalR](https://img.shields.io/badge/SignalR-Real--Time-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
+[![CI](https://github.com/skyp3crack/RapidoLog/actions/workflows/ci.yml/badge.svg)](https://github.com/skyp3crack/RapidoLog/actions/workflows/ci.yml)
 
 **A resilient, distributed logistics orchestrator integrating simulated PayNet/DuitNow payment gateways and an AI-driven data extraction microservice — engineered for the Malaysian fintech & logistics ecosystem.**
 
@@ -172,7 +173,7 @@ RapidoLog is designed with awareness of Malaysia's **Risk Management in Technolo
 | RMiT Domain                        | Implementation                                             |
 | ----------------------------------- | ---------------------------------------------------------- |
 | **Resilience & Availability**       | Polly retry policies with exponential backoff (2s → 4s → 8s) for payment gateway calls |
-| **Transaction Integrity**           | Saga pattern with idempotency checks preventing duplicate webhook processing |
+| **Transaction Integrity**           | Saga pattern with idempotency checks and optimistic concurrency, so duplicate or simultaneous webhooks cannot resolve a shipment twice |
 | **Audit Trail Readiness**           | Every `PaymentTransaction` is persisted with a unique `PayNetReference` for reconciliation |
 | **DDoS / Abuse Prevention**         | Fixed-window rate limiting per client IP (10 req/60s on shipments, 60 req/60s on the webhook) via native .NET middleware |
 | **Webhook Authenticity**            | HMAC-SHA256 signature + timestamp check, constant-time comparison, 8 KB body cap |
@@ -289,6 +290,16 @@ docker compose up --build
 
 ---
 
+## 🧪 Tests
+
+```bash
+dotnet test RapidoLog.slnx
+```
+
+The suite covers the saga (success, failure, duplicates, unknown input, and two webhooks racing each other), webhook signature verification and request validation. It uses in-memory SQLite, so no SQL Server is needed. GitHub Actions runs it on every pull request and push to `main`.
+
+---
+
 ## 📡 API Endpoints
 
 ### .NET Orchestrator API
@@ -400,6 +411,8 @@ RapidoLog/
 │   ├── DependencyInjection.cs        # Service registration & DI wiring
 │   └── RapidoLog.Infrastructure.csproj
 │
+├── RapidoLog.Tests/                  # xUnit: saga, concurrency, webhook security, validation
+│
 ├── RapidoLog.AiService/             # AI Microservice — Python/FastAPI
 │   ├── Dockerfile                    # Python 3.12-slim container image
 │   ├── main.py                       # Gemini-powered Malaysian address parser
@@ -417,6 +430,7 @@ RapidoLog/
 - [x] **Docker Compose** — Containerized multi-service deployment (API + AI + SQL Server)
 - [x] **Rate Limiting** — Native .NET fixed-window rate limiter, partitioned per client IP
 - [x] **API Security Hardening** — Signed webhooks, input validation, unguessable references, non-root container
+- [x] **Tests & CI** — xUnit suite and GitHub Actions
 - [x] **Real-Time Streaming** — SignalR hub for live shipment status push notifications
 - [ ] **Event Sourcing** — Full event replay capability for shipment state transitions
 - [ ] **Azure Service Bus** — Replace synchronous webhook with async message queues
