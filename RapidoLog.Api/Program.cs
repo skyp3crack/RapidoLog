@@ -111,8 +111,9 @@ app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command,
     var errors = RequestValidation.Validate(command);
     if (errors.Count > 0) return Results.ValidationProblem(errors);
 
-    var success = await mediator.Send(command);  //  ProcessPaymentWebHookCommandHandler (The Saga)
-    if (success)
+    var outcome = await mediator.Send(command);  //  ProcessPaymentWebHookCommandHandler (The Saga)
+
+    if (outcome == WebhookOutcome.Processed)
     {
         //  Broadcast real-time status update to connected frontend clients
         await hubContext.Clients.Group(command.PayNetReference).SendAsync("ShipmentStatusUpdated", new
@@ -124,7 +125,11 @@ app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command,
 
         return Results.Ok(new { Status = "Webhook processed and Saga updated." });
     }
-        
+
+    //  Acknowledge duplicates so PayNet stops retrying, but never broadcast them
+    if (outcome == WebhookOutcome.AlreadyProcessed)
+        return Results.Ok(new { Status = "Webhook already processed." });
+
     return Results.BadRequest(new { Error = "Invalid transaction reference or shipment not found." });
 }).RequireRateLimiting("WebhookPolicy");
 

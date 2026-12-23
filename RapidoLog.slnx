@@ -3,4 +3,5 @@
   <Project Path="RapidoLog.Application/RapidoLog.Application.csproj" />
   <Project Path="RapidoLog.Domain/RapidoLog.Domain.csproj" />
   <Project Path="RapidoLog.Infrastructure/RapidoLog.Infrastructure.csproj" />
+  <Project Path="RapidoLog.Tests/RapidoLog.Tests.csproj" />
 </Solution>

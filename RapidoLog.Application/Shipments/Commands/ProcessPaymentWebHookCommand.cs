@@ -9,9 +9,18 @@ using RapidoLog.Domain.Enums;
 namespace RapidoLog.Application.Shipments.Commands;
 
 //The command where : the exactJSON payload PayNet will send to us
-public record ProcessPaymentWebHookCommand(string PayNetReference, string Status) : IRequest<bool>; //<bool> becouse we only need the confirmation (True or False)
+public record ProcessPaymentWebHookCommand(string PayNetReference, string Status) : IRequest<WebhookOutcome>;
+
+//What happened to the webhook, so the API only broadcasts a change that really happened
+public enum WebhookOutcome
+{
+    Processed,          //this call changed the shipment
+    AlreadyProcessed,   //duplicate or late webhook, nothing changed
+    UnknownReference,   //no matching transaction or shipment
+    InvalidStatus
+}
 // the handler: the saga decision engine checking the data and decide
-public class ProcessPaymentWebHookCommandHandler : IRequestHandler<ProcessPaymentWebHookCommand,bool>
+public class ProcessPaymentWebHookCommandHandler : IRequestHandler<ProcessPaymentWebHookCommand,WebhookOutcome>
 {
     private readonly IAppDbContext _context;
 
@@ -20,44 +29,54 @@ public class ProcessPaymentWebHookCommandHandler : IRequestHandler<ProcessPaymen
         _context = context ; //Inject real database context
     }
 
-    public async Task<bool> Handle(ProcessPaymentWebHookCommand request, CancellationToken cancellationToken)
+    public async Task<WebhookOutcome> Handle(ProcessPaymentWebHookCommand request, CancellationToken cancellationToken)
     {
+        var isSuccess = request.Status.Equals("SUCCESS", StringComparison.OrdinalIgnoreCase);
+        if (!isSuccess && !request.Status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
+            return WebhookOutcome.InvalidStatus; //unknown status must never cancel a shipment
+
         //Find the transaction using the bank's reference number
         var transaction = await _context.PaymentTransactions
-        .FirstOrDefaultAsync(t =>t.PayNetReference == request.PayNetReference, cancellationToken);
+            .FirstOrDefaultAsync(t => t.PayNetReference == request.PayNetReference, cancellationToken);
 
-        if(transaction ==null)
-        return false ; //transaction not fund , ignore the webhook
+        if (transaction == null)
+            return WebhookOutcome.UnknownReference;
 
-        //find the associated shipment 
+        //find the associated shipment
         var shipment = await _context.Shipments
-        .FirstOrDefaultAsync(s => s.Id == transaction.ShipmentId, cancellationToken);
-        
-        if(shipment == null) 
-        return false;
+            .FirstOrDefaultAsync(s => s.Id == transaction.ShipmentId, cancellationToken);
 
-        //IDEMPOTENCY CHECK: If it's already paid, don't process it again
-        if(shipment.Status !=ShipmentStatus.PendingPayment)
-        return true;
+        if (shipment == null)
+            return WebhookOutcome.UnknownReference;
 
-        //Decision , success of fail
-        if(request.Status.Equals("SUCCESS", StringComparison.OrdinalIgnoreCase))
+        //IDEMPOTENCY CHECK: If it's already resolved, don't process it again
+        if (shipment.Status != ShipmentStatus.PendingPayment)
+            return WebhookOutcome.AlreadyProcessed;
+
+        //Decision, success or fail
+        if (isSuccess)
         {
             transaction.MarkAsSuccess();
             shipment.MarkAsPaid();
             shipment.MarkAsReadyForDispatch(); //trigger the logistics pipeline
         }
-        else if(request.Status.Equals("FAILED", StringComparison.OrdinalIgnoreCase))
+        else
         {
             transaction.MarkAsFailed();
             shipment.CancelShipment();
         }
-        else
+
+        try
         {
-            return false; //unknown status must never cancel a shipment
+            await _context.SaveChangesAsync(cancellationToken); //save the final state
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            //Another webhook resolved this shipment after we read it. First writer wins,
+            //and the whole SaveChanges (shipment + transaction) is rolled back.
+            return WebhookOutcome.AlreadyProcessed;
         }
 
-        await _context.SaveChangesAsync(cancellationToken); //save the final state
-        return true; //send a success response to PayNet Server
+        return WebhookOutcome.Processed;
     }
 }
