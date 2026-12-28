@@ -13,40 +13,50 @@ Written December 2026. It plans work after [pull request 4](https://github.com/s
 | Mobile | Flutter app with an in-memory fake backend, not yet connected |
 | Accounts | None. `TenantId` is sent by the client, so there is no tenant isolation |
 | History | None. No timestamps and no record of status changes |
+| Access | Anyone holding a payment reference can read that shipment. The payment buttons' endpoint exists only in Development |
 | Delivery | Nothing after "ready for dispatch". `Dispatched` cannot be reached |
 
 ## The order of work
 
 ```mermaid
 flowchart LR
-    P0[0. Fix what is broken] --> M3[M3. Connect the app]
-    M3 --> M4[M4. Web demo and app CI]
-    M4 --> P1[1. History and timeline]
+    P0[0. Fix what is broken] --> M4[M4. Web demo and app CI]
+    M4 --> M3[M3. Connect the app]
+    M3 --> P1[1. History and timeline]
     P1 --> P2[2. Address check]
     P1 --> P3[3. Payment lifecycle]
     P3 --> P4[4. Accounts and tenants]
-    P4 --> P5[5. Delivery and driver]
-    P5 --> P6[6. Reliability and hosting]
+    P4 --> P5[5. Public demo API]
+    P4 --> P6[6. Delivery and driver]
+    P6 --> P7[7. Reliability, optional]
 ```
 
-Sizes are relative: **S** small, **M** medium, **L** large.
+Sizes are relative: **S** small, **M** medium, **L** large. Every phase that changes the app also updates its fake backend, so the web demo does not fall behind.
 
 | Phase | Size | What gets built | Done when |
 |---|---|---|---|
-| **0. Fix what is broken** | S | Record a payment that succeeds after cancellation as "needs review"; guard state transitions; add `.dockerignore` for the AI service and stop publishing its port; make the Gemini model a setting and keep the raw address if parsing fails; make the README match the code | A test covers each code fix; the AI image contains no `.env`; no README claim lacks code behind it |
-| **M3. Connect the app** | M | Real `ShipmentRepository` over HTTP and SignalR; saved references on the device; CORS; Android internet permission and local HTTP in debug builds only; demo tenant in config | Create, pay and track work on an Android emulator against Docker Compose, including after a reconnect |
+| **0. Fix what is broken** | S | Record a success that arrives after cancellation as "refund due"; when two callbacks collide, reload and judge the second again instead of dropping it; guard state transitions; add `.dockerignore` for the AI service and stop publishing its port; make the Gemini model a setting and keep the raw address if parsing fails; check the MediatR licence; make the README match the code (see below) | A test covers each code fix; the AI image contains no `.env`; no README claim lacks code behind it |
 | **M4. Web demo and app CI** | S | GitHub Actions for the app (analyze, test, build); deploy the fake-backend web build; link it from the portfolio | The link works on a phone and CI is green |
+| **M3. Connect the app** | M | Real `ShipmentRepository` over HTTP and SignalR; saved references on the device; CORS; cleartext HTTP in Android debug builds only; `INTERNET` permission in the main manifest; demo tenant in config | Create, pay and track work on an Android emulator against Docker Compose, including after a reconnect |
 | **1. History and timeline** | S | Foreign key, unique index on the payment reference, length limits, timestamps, `ShipmentStatusHistory`; a timeline in the app; migration tests on real SQL Server (Testcontainers) | Every status change is recorded with time and cause, and the app shows it |
-| **2. Address check** | S | Return the parsed address before payment; the user confirms or edits it; keep the raw text | A messy Malay or English address can be corrected before paying |
-| **3. Payment lifecycle** | M | A failed attempt no longer cancels; payments expire; amount is checked; every callback is stored | Tests cover retry, expiry, duplicate, late and conflicting callbacks |
-| **4. Accounts and tenants** | L | ASP.NET Core Identity API endpoints, `Tenants`, ownership checks on reads and on the SignalR hub, idempotency key on create, login in the app | One account cannot read or track another account's shipment, proven by tests |
-| **5. Delivery and driver** | L | Pickup, out for delivery, delivered, failed attempt, returned; a driver role and job list; delivery code first, photo later | A driver account can take a paid shipment to delivered and the sender sees each step |
-| **6. Reliability and hosting** | M | Outbox with a background sender, push notifications, OpenTelemetry, forwarded headers, migration bundle, hosted demo API with a protected way to complete a payment | A restart between saving and sending loses no update; a public API link works |
+| **2. Address check** | S | A parse endpoint; create accepts the raw text plus the confirmed address and no longer parses it again | A messy Malay or English address can be corrected before paying, and the correction is what gets saved |
+| **3. Payment lifecycle** | M | Webhook carries an event ID and amount; `Payments` and `PaymentEvents`; a failed attempt no longer cancels; payments expire | Tests cover retry, expiry, duplicate, late, wrong amount, unknown reference and conflicting callbacks |
+| **4. Accounts and tenants** | L | ASP.NET Core Identity API endpoints, `Tenants`, ownership checks on reads and on the SignalR hub, idempotency key on create, "my shipments" list, cancel endpoint and button, login in the app | One account cannot read, track or cancel another account's shipment, proven by tests |
+| **5. Public demo API** | M | Hosted API and database, forwarded headers, migration bundle, a protected way to complete a payment | A visitor can register, create, pay and track from a public link |
+| **6. Delivery and driver** | L | Driver role, open job list where a driver claims a job, pickup, delivery, failed attempt and return, delivery code first and photo later | A driver account can take a paid shipment to delivered and the sender sees each step |
+| **7. Reliability, optional** | M | Outbox with a background sender, then push notifications and OpenTelemetry | A restart between saving and sending loses no update |
+
+**Stopping after phase 4 or 5 still leaves a complete project.** Treat 6 and 7 as extras.
+
+**README claims to remove or correct in phase 0:** event sourcing, Service Bus, API gateway and post-quantum entries; "Architecture-Ready" rows for Key Vault and post-quantum; the RMiT alignment table; and "unique `PayNetReference`", which is not enforced until phase 1.
+
+**Existing data:** phases 1, 3 and 4 add constraints that old rows would break, such as arbitrary `TenantId` values. The data is only made up, so reset the database in those migrations instead of converting it.
 
 ### Why this order
 
 - **History comes early** because every later phase adds states, and the timeline is the cheapest thing a visitor can see.
 - **Accounts come before drivers and lists.** Without them, a "my shipments" or job list would expose everyone's data.
+- **The web demo comes before connecting the app**, because it uses the fake backend and can ship now.
 - **The outbox comes late.** With only SignalR, a client can simply reload. It matters once push notifications exist.
 
 ## Data model
@@ -88,14 +98,16 @@ erDiagram
     }
     Users["Users (phase 4, Identity)"] {
         nvarchar_450 Id PK
-        uniqueidentifier TenantId FK
+        uniqueidentifier TenantId FK "empty for drivers"
         nvarchar_256 Email UK
         nvarchar_20 Role "sender or driver"
     }
     Shipments["Shipments (exists)"] {
         uniqueidentifier Id PK
         uniqueidentifier TenantId FK "phase 4"
-        nvarchar_450 DriverId FK "phase 5, optional"
+        nvarchar_450 CreatedByUserId FK "phase 4"
+        nvarchar_450 DriverId FK "phase 6, optional"
+        nvarchar_6 DeliveryCode "phase 6, sender only"
         nvarchar_50 TrackingNumber UK "phase 1"
         nvarchar_200 Origin
         nvarchar_500 RawDestination "phase 2"
@@ -113,7 +125,7 @@ erDiagram
     }
     Payments["Payments (phase 3)"] {
         uniqueidentifier Id PK
-        uniqueidentifier ShipmentId FK
+        uniqueidentifier ShipmentId FK,UK
         nvarchar_64 PayNetReference UK
         decimal Amount
         char_3 Currency
@@ -123,7 +135,9 @@ erDiagram
     }
     PaymentEvents["PaymentEvents (phase 3)"] {
         bigint Id PK
-        uniqueidentifier PaymentId FK
+        uniqueidentifier PaymentId FK "empty if reference unknown"
+        nvarchar_64 EventId UK
+        nvarchar_64 PayNetReference
         nvarchar_20 Outcome
         decimal Amount
         bit Applied
@@ -136,17 +150,17 @@ erDiagram
         nvarchar_max Response
         datetimeoffset ExpiresAt
     }
-    ProofOfDelivery["ProofOfDelivery (phase 5)"] {
+    ProofOfDelivery["ProofOfDelivery (phase 6)"] {
         uniqueidentifier ShipmentId PK,FK
         nvarchar_20 Method "code or photo"
         nvarchar_400 PhotoPath "optional"
         datetimeoffset DeliveredAt
     }
-    DeviceTokens["DeviceTokens (phase 6)"] {
+    DeviceTokens["DeviceTokens (phase 7)"] {
         nvarchar_450 UserId PK,FK
         nvarchar_400 Token PK
     }
-    OutboxMessages["OutboxMessages (phase 6)"] {
+    OutboxMessages["OutboxMessages (phase 7)"] {
         uniqueidentifier Id PK
         nvarchar_100 Type
         nvarchar_max Payload
@@ -157,12 +171,13 @@ erDiagram
     Tenants ||--o{ Users : has
     Tenants ||--o{ Shipments : owns
     Tenants ||--o{ IdempotencyKeys : scopes
-    Users |o--o{ Shipments : "delivers"
+    Users ||--o{ Shipments : creates
+    Users |o--o{ Shipments : delivers
     Users ||--o{ DeviceTokens : registers
-    Shipments ||--|{ Payments : "paid by"
+    Shipments ||--|| Payments : "paid by"
     Shipments ||--o{ ShipmentStatusHistory : records
     Shipments ||--o| ProofOfDelivery : "proved by"
-    Payments ||--o{ PaymentEvents : receives
+    Payments |o--o{ PaymentEvents : receives
 ```
 
 ## States
@@ -208,13 +223,13 @@ stateDiagram-v2
     Open --> Paid: verified success, amount matches
     Open --> Expired: background job
     Open --> Cancelled: sender cancels shipment
-    Open --> NeedsReview: amount mismatch
-    Expired --> NeedsReview: late success
-    Cancelled --> NeedsReview: late success
+    Open --> RefundDue: success with wrong amount
+    Expired --> RefundDue: late success
+    Cancelled --> RefundDue: late success
     Paid --> RefundDue: paid shipment cancelled
 ```
 
-A failed callback never downgrades a paid payment. Duplicate callbacks are stored and change nothing. Refunds stop at `RefundDue`, because no real money moves.
+There is one payment per shipment, and each attempt is an event. A wrong amount also cancels the shipment. A failed callback never downgrades a paid payment. Duplicate callbacks are stored once and change nothing. Refunds stop at `RefundDue`, because no real money moves.
 
 ## Main flow (target, without accounts)
 
@@ -272,8 +287,6 @@ sequenceDiagram
 | Live driver GPS and maps | High cost for little value here |
 | App store releases, iOS push | Paid accounts and review requirements |
 
-The README roadmap's event sourcing, Service Bus and post-quantum entries should be removed in phase 0.
-
 ## Decisions to make
 
 | Decision | Recommendation | Needed by |
@@ -282,7 +295,7 @@ The README roadmap's event sourcing, Service Bus and post-quantum entries should
 | Login method | ASP.NET Core Identity API endpoints | Phase 4 |
 | State management in the app | Keep plain widgets until M3 is done, then consider Bloc or Riverpod | Phase 1 |
 | MediatR licence | Version 14 is [dual-licensed](https://github.com/LuckyPennySoftware/MediatR/blob/main/LICENSE.md). Check the community terms and keep any key out of git | Phase 0 |
-| Where to host | Decide at phase 6. Free tiers change | Phase 6 |
+| Where to host | Decide at phase 5. Free tiers change | Phase 5 |
 
 ## Rules for personal data
 
