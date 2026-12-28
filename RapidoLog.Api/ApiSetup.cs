@@ -59,8 +59,10 @@ public static class ApiSetup
         app.UseRateLimiter();
 
         // Authenticate the webhook (HMAC signature + timestamp + size cap) before anything parses its body
+        // It follows the endpoint that routing matched, not the path text: routing also accepts
+        // variants such as a trailing slash, which a string comparison would let through unsigned.
         app.UseWhen(
-            ctx => ctx.Request.Path.Equals("/api/webhooks/paynet", StringComparison.OrdinalIgnoreCase),
+            ctx => ctx.GetEndpoint()?.Metadata.GetMetadata<SignedWebhookMetadata>() is not null,
             branch => branch.UseMiddleware<WebhookSignatureMiddleware>());
 
         app.MapShipmentEndpoints();

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Connections;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RapidoLog.Api;
+using RapidoLog.Api.Security;
 using RapidoLog.Application.Common.Interfaces;
 using RapidoLog.Infrastructure.Persistence;
 
@@ -155,6 +157,45 @@ public sealed class ShipmentApiTests : IAsyncDisposable
 
         Assert.Equal(reference, Text(update, "reference"));
         Assert.Equal("SUCCESS", Text(update, "status"));
+    }
+
+    // Routing is more forgiving than a string comparison, so every spelling that reaches the webhook must be signed.
+    [Theory]
+    [InlineData("/api/webhooks/paynet")]
+    [InlineData("/api/webhooks/paynet/")]
+    [InlineData("/API/Webhooks/PayNet/")]
+    [InlineData("/api/webhooks/%70aynet")]
+    public async Task Unsigned_webhook_is_rejected_however_the_path_is_written(string path)
+    {
+        var client = await Start("Production");
+        var reference = Text(await Create(client), "payNetReference");
+
+        var response = await client.PostAsJsonAsync(path, new { payNetReference = reference, status = "SUCCESS" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var shipment = await client.GetFromJsonAsync<JsonElement>($"/api/shipments/{reference}");
+        Assert.Equal("PendingPayment", Text(shipment, "status"));
+    }
+
+    [Fact]
+    public async Task Signed_webhook_is_accepted_end_to_end()
+    {
+        var client = await Start("Production");
+        var reference = Text(await Create(client), "payNetReference");
+        var body = JsonSerializer.Serialize(new { payNetReference = reference, status = "SUCCESS" });
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/webhooks/paynet")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add(WebhookSignature.TimestampHeader, timestamp);
+        request.Headers.Add(WebhookSignature.SignatureHeader,
+            WebhookSignature.Compute("test-secret", timestamp, Encoding.UTF8.GetBytes(body)));
+
+        (await client.SendAsync(request)).EnsureSuccessStatusCode();
+
+        var shipment = await client.GetFromJsonAsync<JsonElement>($"/api/shipments/{reference}");
+        Assert.Equal("ReadyForDispatch", Text(shipment, "status"));
     }
 
     private sealed class StubPayNet : IPayNetService

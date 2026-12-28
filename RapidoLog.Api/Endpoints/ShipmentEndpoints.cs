@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.SignalR;
 using RapidoLog.Api.Hubs;
+using RapidoLog.Api.Security;
 using RapidoLog.Api.Validation;
 using RapidoLog.Application.Shipments.Commands;
 using RapidoLog.Application.Shipments.Queries;
@@ -61,7 +62,8 @@ public static class ShipmentEndpoints
                 WebhookOutcome.AlreadyProcessed => Results.Ok(new { Status = "Webhook already processed." }),
                 _ => Results.BadRequest(new { Error = "Invalid transaction reference or shipment not found." })
             };
-        }).RequireRateLimiting(RateLimitPolicies.Webhook);
+        }).RequireRateLimiting(RateLimitPolicies.Webhook)
+          .WithMetadata(new SignedWebhookMetadata());
 
         // Stands in for the bank while developing: clients cannot sign webhooks without the secret.
         // Never mapped outside Development, because it lets anyone mark a payment as successful.

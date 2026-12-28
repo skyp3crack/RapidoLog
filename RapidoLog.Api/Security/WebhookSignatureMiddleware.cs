@@ -2,6 +2,9 @@ using Microsoft.Extensions.Options;
 
 namespace RapidoLog.Api.Security;
 
+/// <summary>Endpoint metadata: requests routed to an endpoint that carries it must be signed.</summary>
+public sealed class SignedWebhookMetadata;
+
 /// <summary>
 /// Rejects any webhook call that is not signed with the shared PayNet secret, is stale,
 /// or is oversized. Runs before model binding so unauthenticated bodies are never parsed.
