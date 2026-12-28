@@ -38,12 +38,12 @@ Sizes are relative: **S** small, **M** medium, **L** large. Every phase that cha
 | **0. Fix what is broken** | S | Record a success that arrives after cancellation as "refund due"; when two callbacks collide, reload and judge the second again instead of dropping it; guard state transitions; add `.dockerignore` for the AI service and stop publishing its port; make the Gemini model a setting and keep the raw address if parsing fails; check the MediatR licence; make the README match the code (see below) | A test covers each code fix; the AI image contains no `.env`; no README claim lacks code behind it |
 | **M4. Web demo and app CI** | S | GitHub Actions for the app (analyze, test, build); deploy the fake-backend web build; link it from the portfolio | The link works on a phone and CI is green |
 | **M3. Connect the app** | M | Real `ShipmentRepository` over HTTP and SignalR; saved references on the device; CORS; cleartext HTTP in Android debug builds only; `INTERNET` permission in the main manifest; demo tenant in config | Create, pay and track work on an Android emulator against Docker Compose, including after a reconnect |
-| **1. History and timeline** | S | Foreign key, unique index on the payment reference, length limits, timestamps, `ShipmentStatusHistory`; a timeline in the app; migration tests on real SQL Server (Testcontainers) | Every status change is recorded with time and cause, and the app shows it |
+| **1. History and timeline** | S | Foreign key, unique index on the payment reference, length limits, timestamps, `ShipmentStatusHistory`; the SignalR hub sends the shipment status on every change, not only the payment result; a timeline in the app; migration tests on real SQL Server (Testcontainers) | Every status change is recorded with time and cause, and the app shows it |
 | **2. Address check** | S | A parse endpoint; create accepts the raw text plus the confirmed address and no longer parses it again | A messy Malay or English address can be corrected before paying, and the correction is what gets saved |
 | **3. Payment lifecycle** | M | Webhook carries an event ID and amount; `Payments` and `PaymentEvents`; a failed attempt no longer cancels; payments expire | Tests cover retry, expiry, duplicate, late, wrong amount, unknown reference and conflicting callbacks |
 | **4. Accounts and tenants** | L | ASP.NET Core Identity API endpoints, `Tenants`, ownership checks on reads and on the SignalR hub, idempotency key on create, "my shipments" list, cancel endpoint and button, login in the app | One account cannot read, track or cancel another account's shipment, proven by tests |
-| **5. Public demo API** | M | Hosted API and database, forwarded headers, migration bundle, a protected way to complete a payment | A visitor can register, create, pay and track from a public link |
-| **6. Delivery and driver** | L | Driver role, open job list where a driver claims a job, pickup, delivery, failed attempt and return, delivery code first and photo later | A driver account can take a paid shipment to delivered and the sender sees each step |
+| **5. Public demo API** | M | Hosted API and database, forwarded headers, migration bundle, a protected way to complete a payment, a "Try the demo" button with seeded accounts and a periodic reset. No public registration, so no real email addresses are collected | A visitor can sign in as a demo user, create, pay and track from a public link |
+| **6. Delivery and driver** | L | Driver role, open job list where a driver claims a job (this query deliberately skips the tenant filter), pickup, delivery, failed attempt and return, delivery code first and photo later | A driver account can take a paid shipment to delivered and the sender sees each step |
 | **7. Reliability, optional** | M | Outbox with a background sender, then push notifications and OpenTelemetry | A restart between saving and sending loses no update |
 
 **Stopping after phase 4 or 5 still leaves a complete project.** Treat 6 and 7 as extras.
@@ -168,7 +168,7 @@ erDiagram
         datetimeoffset ProcessedAt "empty until sent"
     }
 
-    Tenants ||--o{ Users : has
+    Tenants |o--o{ Users : has
     Tenants ||--o{ Shipments : owns
     Tenants ||--o{ IdempotencyKeys : scopes
     Users ||--o{ Shipments : creates
@@ -201,7 +201,7 @@ stateDiagram-v2
 stateDiagram-v2
     [*] --> PendingPayment: sender creates
     PendingPayment --> ReadyForDispatch: payment verified
-    PendingPayment --> Cancelled: sender cancels or payment expires
+    PendingPayment --> Cancelled: sender cancels, payment expires or wrong amount
     ReadyForDispatch --> Cancelled: sender cancels, refund due
     ReadyForDispatch --> PickedUp: driver collects
     PickedUp --> OutForDelivery: driver starts route
@@ -271,7 +271,7 @@ sequenceDiagram
 | 4 | Accounts and tenants | Required before anything per-user |
 | 5 | Delivery stages, driver view, proof of delivery | What courier products show ([Ninja Van statuses](https://www.ninjavan.co/en-my/support/shipper-support/track-your-parcel/what-does-my-parcel-status-mean)), but the largest piece |
 
-**Optional, after phase 6:** price quote by postcode and weight, bulk CSV upload through the parser, Malay and English app text, QR code to open tracking, webhooks for merchants, a real gateway sandbox such as [Billplz](https://support.billplz.com/guide/create-a-sandbox-account).
+**Optional, after phase 7:** price quote by postcode and weight, bulk CSV upload through the parser, Malay and English app text, QR code to open tracking, webhooks for merchants, a real gateway sandbox such as [Billplz](https://support.billplz.com/guide/create-a-sandbox-account).
 
 ## Not doing
 
