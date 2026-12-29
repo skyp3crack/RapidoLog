@@ -1,0 +1,9 @@
+# Keeps secrets and local build output out of the build stage layers.
+**/.env
+**/.env.*
+**/bin
+**/obj
+**/.venv
+.git
+static-demo
+RapidoLog.AiService

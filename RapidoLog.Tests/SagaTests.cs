@@ -90,10 +90,12 @@ public sealed class SagaTests : IDisposable
     }
 
     [Theory]
-    [InlineData("SUCCESS", "FAILED", ShipmentStatus.Cancelled, PaymentStatus.Failed)]
-    [InlineData("FAILED", "SUCCESS", ShipmentStatus.ReadyForDispatch, PaymentStatus.Success)]
-    public async Task Concurrent_webhooks_first_writer_wins(
-        string slow, string fast, ShipmentStatus expectedShipment, PaymentStatus expectedPayment)
+    // The loser is judged again, so a success that lost to a failure still records the refund.
+    [InlineData("SUCCESS", "FAILED", WebhookOutcome.RefundDue, ShipmentStatus.Cancelled, PaymentStatus.RefundDue)]
+    [InlineData("FAILED", "SUCCESS", WebhookOutcome.AlreadyProcessed, ShipmentStatus.ReadyForDispatch, PaymentStatus.Success)]
+    [InlineData("SUCCESS", "SUCCESS", WebhookOutcome.AlreadyProcessed, ShipmentStatus.ReadyForDispatch, PaymentStatus.Success)]
+    public async Task Concurrent_webhooks_first_writer_wins_and_the_loser_is_judged_again(
+        string slow, string fast, WebhookOutcome expectedSlow, ShipmentStatus expectedShipment, PaymentStatus expectedPayment)
     {
         // The slow webhook reads the pending shipment, then the fast one completes before it saves.
         WebhookOutcome? fastOutcome = null;
@@ -104,19 +106,52 @@ public sealed class SagaTests : IDisposable
             .Handle(new ProcessPaymentWebHookCommand(Reference, slow), CancellationToken.None);
 
         Assert.Equal(WebhookOutcome.Processed, fastOutcome);
-        Assert.Equal(WebhookOutcome.AlreadyProcessed, slowOutcome);
+        Assert.Equal(expectedSlow, slowOutcome);
         await AssertState(expectedShipment, expectedPayment);
     }
 
-    /// <summary>Runs a competing operation just before SaveChanges, making the race deterministic.</summary>
+    [Fact]
+    public async Task Success_after_cancellation_is_recorded_as_refund_due_once()
+    {
+        await Send("FAILED");
+
+        Assert.Equal(WebhookOutcome.RefundDue, await Send("SUCCESS"));
+        Assert.Equal(WebhookOutcome.AlreadyProcessed, await Send("SUCCESS"));
+        Assert.Equal(WebhookOutcome.AlreadyProcessed, await Send("FAILED"));
+        await AssertState(ShipmentStatus.Cancelled, PaymentStatus.RefundDue);
+    }
+
+    [Fact]
+    public async Task Two_late_successes_at_once_record_one_refund()
+    {
+        await Send("FAILED");
+        WebhookOutcome? fastOutcome = null;
+        await using var db = NewContext();
+        var racing = new RacingDbContext(db, async () => fastOutcome = await Send("SUCCESS"));
+
+        var slowOutcome = await new ProcessPaymentWebHookCommandHandler(racing)
+            .Handle(new ProcessPaymentWebHookCommand(Reference, "SUCCESS"), CancellationToken.None);
+
+        Assert.Equal(WebhookOutcome.RefundDue, fastOutcome);
+        Assert.Equal(WebhookOutcome.AlreadyProcessed, slowOutcome);
+        await AssertState(ShipmentStatus.Cancelled, PaymentStatus.RefundDue);
+    }
+
+    /// <summary>Runs a competing operation just before the first SaveChanges, making the race deterministic.</summary>
     private sealed class RacingDbContext(AppDbContext inner, Func<Task> beforeSave) : IAppDbContext
     {
         public DbSet<Shipment> Shipments => inner.Shipments;
         public DbSet<PaymentTransaction> PaymentTransactions => inner.PaymentTransactions;
 
+        private bool _raced;
+
         public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
         {
-            await beforeSave();
+            if (!_raced)
+            {
+                _raced = true;
+                await beforeSave();
+            }
             return await inner.SaveChangesAsync(cancellationToken);
         }
     }

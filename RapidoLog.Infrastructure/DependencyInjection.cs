@@ -20,6 +20,7 @@ public static class DependencyInjection
         {
             var baseUrl = configuration["AiService:BaseUrl"] ?? "http://localhost:8000";
             client.BaseAddress = new Uri(baseUrl);
+            client.Timeout = TimeSpan.FromSeconds(15); // the default of 100s would leave the sender waiting
         });
 
         return services;

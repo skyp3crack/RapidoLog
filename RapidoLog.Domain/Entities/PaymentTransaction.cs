@@ -27,13 +27,17 @@ public class PaymentTransaction
         Status = PaymentStatus.Pending;
     }
 
-    public void MarkAsSuccess()
+    public void MarkAsSuccess() => Move(from: PaymentStatus.Pending, to: PaymentStatus.Success);
+
+    public void MarkAsFailed() => Move(from: PaymentStatus.Pending, to: PaymentStatus.Failed);
+
+    //The bank reported success after we had already cancelled, so the money has to go back.
+    public void MarkAsRefundDue() => Move(from: PaymentStatus.Failed, to: PaymentStatus.RefundDue);
+
+    private void Move(PaymentStatus from, PaymentStatus to)
     {
-        Status = PaymentStatus.Success;
-    }
-    
-    public void MarkAsFailed()
-    {
-        Status = PaymentStatus.Failed;
+        if (Status != from)
+            throw new InvalidOperationException($"A payment cannot go from {Status} to {to}.");
+        Status = to;
     }
 }

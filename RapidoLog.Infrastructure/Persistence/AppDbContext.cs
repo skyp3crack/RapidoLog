@@ -29,5 +29,10 @@ public class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<PaymentTransaction>()
             .Property(p => p.Amount)
             .HasColumnType("decimal(18,2)");
+
+        // So that two late successes cannot both claim to have recorded the refund.
+        modelBuilder.Entity<PaymentTransaction>()
+            .Property(p => p.Status)
+            .IsConcurrencyToken();
     }
 }

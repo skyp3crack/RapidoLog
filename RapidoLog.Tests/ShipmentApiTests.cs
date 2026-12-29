@@ -198,6 +198,48 @@ public sealed class ShipmentApiTests : IAsyncDisposable
         Assert.Equal("ReadyForDispatch", Text(shipment, "status"));
     }
 
+    [Fact]
+    public async Task Signed_success_after_a_failure_is_accepted_but_not_announced()
+    {
+        var client = await Start("Production");
+        var reference = Text(await Create(client), "payNetReference");
+        await using var tracker = new HubConnectionBuilder()
+            .WithUrl("http://localhost/hubs/shipment-tracking", options =>
+            {
+                options.Transports = HttpTransportType.LongPolling;
+                options.HttpMessageHandlerFactory = _ => _app!.GetTestServer().CreateHandler();
+            })
+            .Build();
+        var announced = new List<string>();
+        tracker.On<JsonElement>("ShipmentStatusUpdated", update => announced.Add(Text(update, "status")));
+        await tracker.StartAsync();
+        await tracker.InvokeAsync("TrackShipment", reference);
+
+        (await client.SendAsync(Signed(reference, "FAILED"))).EnsureSuccessStatusCode();
+        var late = await client.SendAsync(Signed(reference, "SUCCESS"));
+        await Task.Delay(500); // long enough for a wrong broadcast to arrive
+
+        Assert.Equal(HttpStatusCode.OK, late.StatusCode);
+        Assert.Contains("refund", await late.Content.ReadAsStringAsync());
+        Assert.Equal(["FAILED"], announced);
+        var shipment = await client.GetFromJsonAsync<JsonElement>($"/api/shipments/{reference}");
+        Assert.Equal("Cancelled", Text(shipment, "status"));
+    }
+
+    private static HttpRequestMessage Signed(string reference, string status)
+    {
+        var body = JsonSerializer.Serialize(new { payNetReference = reference, status });
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/webhooks/paynet")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add(WebhookSignature.TimestampHeader, timestamp);
+        request.Headers.Add(WebhookSignature.SignatureHeader,
+            WebhookSignature.Compute("test-secret", timestamp, Encoding.UTF8.GetBytes(body)));
+        return request;
+    }
+
     private sealed class StubPayNet : IPayNetService
     {
         public Task<PayNetLinkResponse> GeneratePaymentLinkAsync(Guid shipmentId, decimal amount)
@@ -213,7 +255,7 @@ public sealed class ShipmentApiTests : IAsyncDisposable
 
     private sealed class StubAi : IAiRoutingService
     {
-        public Task<StructuredAddress> ExtractAddressAsync(string rawAddress) =>
-            Task.FromResult(new StructuredAddress(rawAddress, "Petaling Jaya", "46150", "Selangor"));
+        public Task<StructuredAddress?> ExtractAddressAsync(string rawAddress) =>
+            Task.FromResult<StructuredAddress?>(new StructuredAddress(rawAddress, "Petaling Jaya", "46150", "Selangor"));
     }
 }

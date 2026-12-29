@@ -2,7 +2,7 @@
 
 # 🚀 RapidoLog
 
-### High-Concurrency .NET 10 Logistics & Fintech Orchestrator
+### .NET 10 Logistics & Payment Orchestrator
 
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)
 ![C# 14](https://img.shields.io/badge/C%23-14-239120?style=for-the-badge&logo=csharp&logoColor=white)
@@ -15,9 +15,9 @@
 ![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
 [![CI](https://github.com/skyp3crack/RapidoLog/actions/workflows/ci.yml/badge.svg)](https://github.com/skyp3crack/RapidoLog/actions/workflows/ci.yml)
 
-**A resilient, distributed logistics orchestrator integrating simulated PayNet/DuitNow payment gateways and an AI-driven data extraction microservice — engineered for the Malaysian fintech & logistics ecosystem.**
+**A portfolio project: shipments that are only dispatched once payment is confirmed, with a simulated PayNet/DuitNow gateway and an AI service that reads Malaysian addresses.**
 
-[Architecture](#-system-architecture) · [Tech Stack](#-tech-stack) · [Getting Started](#-getting-started) · [API Reference](#-api-endpoints) · [Compliance](#-enterprise--compliance-features)
+[Architecture](#-system-architecture) · [Tech Stack](#-tech-stack) · [Getting Started](#-getting-started) · [API Reference](#-api-endpoints) · [Security](#-security-and-integrity)
 
 </div>
 
@@ -25,27 +25,27 @@
 
 ## 📋 Project Overview
 
-**RapidoLog** is a production-grade logistics orchestration platform that demonstrates enterprise-level distributed systems design within the Malaysian financial infrastructure. The system coordinates shipment lifecycle management with real-time payment processing through simulated **PayNet/DuitNow** gateways — Malaysia's national payment network.
+**RapidoLog** demonstrates how to coordinate a shipment with a payment that is confirmed later. The **PayNet/DuitNow** gateway is simulated: no real money, bank or courier is involved.
 
 ### What It Solves
 
-In Malaysian logistics, a shipment cannot be dispatched until payment is confirmed by a banking authority. This creates a **distributed transaction problem** across two independent systems (logistics + payments). RapidoLog solves this with the **Saga Design Pattern**, orchestrating the following end-to-end flow:
+A shipment should not be dispatched until the payment for it is confirmed. The bank answers later, through a webhook, and the shipment has to follow that answer exactly once. RapidoLog handles this with a small **saga** in one service and one database:
 
 ```
-Client Request → AI Address Extraction → Shipment Creation → Payment Initiation → Bank Webhook → Saga Resolution → Dispatch
+Client Request → AI Address Extraction → Shipment Creation → Payment Initiation → Bank Webhook → Saga Resolution → Ready for dispatch
 ```
 
 ### Key Highlights
 
-- 🏗️ **Clean Architecture** with strict dependency inversion across four decoupled layers
+- 🏗️ **Clean Architecture** in four layers, with dependencies pointing inward
 - 📨 **CQRS with MediatR** — Commands and queries are fully separated through a mediator pipeline
-- 🔄 **Saga Orchestration** — Distributed transaction management across shipment + payment bounded contexts
-- 🛡️ **Polly Resilience** — Exponential backoff retry policies for fault-tolerant payment gateway communication
-- 🤖 **AI Microservice** — Google Gemini-powered NLP engine for Malaysian address parsing (Malay/English)
-- 🏦 **Fintech Integration** — Simulated PayNet/DuitNow FPX sandbox for realistic payment lifecycle testing
+- 🔄 **Saga** — One handler moves the shipment and its payment together when the bank answers
+- 🛡️ **Polly retries** — Exponential backoff around the simulated gateway, which fails on purpose
+- 🤖 **AI Microservice** — Google Gemini parses Malay/English addresses; if it fails, the typed address is kept
+- 🏦 **Simulated payments** — A stand-in PayNet/DuitNow gateway and signed webhooks
 - 🐳 **Docker Compose** — Full multi-service containerization (API + AI + SQL Server)
-- 🚦 **Rate Limiting** — Native .NET fixed-window rate limiter for DDoS mitigation (RMiT-aligned)
-- 📡 **Real-Time Streaming** — SignalR hub pushing live shipment status updates to frontend clients
+- 🚦 **Rate Limiting** — Native .NET fixed-window rate limiter, per client IP
+- 📡 **Real-Time Streaming** — SignalR hub pushing the payment result to whoever tracks that reference
 
 ---
 
@@ -93,12 +93,12 @@ RapidoLog follows **Clean Architecture** principles with strict layer separation
                     ┌──────────────────────┐
                     │   AI Microservice    │
                     │  Python · FastAPI    │
-                    │  Google Gemini 2.5   │
+                    │  Google Gemini       │
                     │  /api/extract-address│
                     └──────────────────────┘
 ```
 
-### Saga Flow — Distributed Transaction Lifecycle
+### Saga Flow — Payment Lifecycle
 
 ```
  ┌─────────┐       ┌─────────────┐       ┌────────────┐       ┌──────────┐
@@ -113,6 +113,7 @@ RapidoLog follows **Clean Architecture** principles with strict layer separation
  │  Webhook    │──5──▶│              SAGA ENGINE                      │
  │  Handler    │      │  ✅ SUCCESS → MarkAsPaid → ReadyForDispatch   │
  │  (POST)     │      │  ❌ FAILED  → MarkAsFailed → CancelShipment  │
+ │             │      │  ⚠️ late SUCCESS → RefundDue (stays cancelled)│
  └─────────────┘      └──────────────────────────────────────────────┘
 ```
 
@@ -128,9 +129,9 @@ RapidoLog follows **Clean Architecture** principles with strict layer separation
 | **C#**                         | 14        | Primary language with modern syntax features      |
 | **Entity Framework Core**      | 10.0.8    | ORM with code-first migrations & Fluent API      |
 | **MediatR**                    | 14.1.0    | CQRS mediator pipeline for command/query dispatch |
-| **Polly**                      | 8.6.6     | Resilience & transient-fault-handling (retry, circuit breaker) |
+| **Polly**                      | 8.6.6     | Retry with exponential backoff |
 | **SignalR**                    | Built-in  | Real-time WebSocket hub for live shipment tracking |
-| **Rate Limiting**              | Built-in  | Fixed-window rate limiter middleware (DDoS mitigation) |
+| **Rate Limiting**              | Built-in  | Fixed-window rate limiter middleware |
 | **SQL Server**                 | 2022      | Relational persistence (LocalDB / Express)       |
 | **Microsoft.Extensions.Http**  | 10.0.8    | Typed `HttpClient` factory for microservice calls |
 
@@ -147,7 +148,7 @@ RapidoLog follows **Clean Architecture** principles with strict layer separation
 | ---------------- | ---------------------------------------------------- |
 | **FastAPI**      | High-performance async REST framework                |
 | **Pydantic v2**  | Schema validation & structured JSON output           |
-| **Google Gemini 2.5 Flash** | LLM-powered Malaysian address extraction |
+| **Google Gemini**  | Address extraction; model set by `GEMINI_MODEL` |
 | **Uvicorn**      | ASGI production server                               |
 | **python-dotenv**| Secure environment variable management               |
 
@@ -157,40 +158,27 @@ RapidoLog follows **Clean Architecture** principles with strict layer separation
 | -------------------------- | --------------------------------------------------------- |
 | **Clean Architecture**     | 4-layer separation: Domain → Application → Infrastructure → API |
 | **CQRS**                   | Commands separated via MediatR `IRequest<T>` pipeline     |
-| **Saga (Orchestration)**   | `ProcessPaymentWebHookCommandHandler` manages distributed tx |
+| **Saga (Orchestration)**   | `ProcessPaymentWebHookCommandHandler` resolves shipment and payment together |
 | **Repository (Implicit)**  | `IAppDbContext` abstracts EF Core `DbSet<T>` access       |
 | **Dependency Inversion**   | All contracts defined in Application; implemented in Infrastructure |
-| **Rich Domain Model**      | Entities enforce business invariants via encapsulated methods |
+| **Rich Domain Model**      | Entities reject state changes that are not allowed |
 
 ---
 
-## 🏦 Enterprise & Compliance Features
+## 🔒 Security and Integrity
 
-### Bank Negara Malaysia (BNM) RMiT Alignment
+This is a demo with simulated payments. It has no login, and it makes no claim to comply with any financial regulation.
 
-RapidoLog is designed with awareness of Malaysia's **Risk Management in Technology (RMiT)** regulatory framework issued by Bank Negara Malaysia. The architecture supports the following compliance vectors:
-
-| RMiT Domain                        | Implementation                                             |
-| ----------------------------------- | ---------------------------------------------------------- |
-| **Resilience & Availability**       | Polly retry policies with exponential backoff (2s → 4s → 8s) for payment gateway calls |
-| **Transaction Integrity**           | Saga pattern with idempotency checks and optimistic concurrency, so duplicate or simultaneous webhooks cannot resolve a shipment twice |
-| **Audit Trail Readiness**           | Every `PaymentTransaction` is persisted with a unique `PayNetReference` for reconciliation |
-| **DDoS / Abuse Prevention**         | Fixed-window rate limiting per client IP (10 req/60s on shipments, 60 req/60s on the webhook) via native .NET middleware |
-| **Webhook Authenticity**            | HMAC-SHA256 signature + timestamp check, constant-time comparison, 8 KB body cap |
-| **Separation of Concerns**          | Clean Architecture enforces strict boundary between business logic and infrastructure |
-
-### Security & Cryptography Readiness
-
-| Capability                              | Status         | Details                                         |
-| --------------------------------------- | -------------- | ----------------------------------------------- |
-| **Azure Key Vault (HYOK)**              | 🟡 Architecture-Ready | Infrastructure layer designed for secret injection via `IConfiguration` |
-| **Post-Quantum Cryptography (PQC)**     | 🟡 Architecture-Ready | Clean separation allows drop-in PQC transport layers |
-| **Environment Variable Isolation**      | ✅ Implemented  | `.env` files with `.gitignore` exclusion for API keys |
-| **Connection String Security**          | ✅ Implemented  | Externalized via `appsettings.json` configuration binding |
-| **Webhook Signing**                     | ✅ Implemented  | `X-PayNet-Signature` / `X-PayNet-Timestamp`; the app refuses to start without `PayNet:Webhook:Secret` |
-| **Input Validation**                    | ✅ Implemented  | Length/format checks on both endpoints and on SignalR group names; only `SUCCESS` / `FAILED` statuses accepted |
-| **Unguessable References**              | ✅ Implemented  | PayNet references use 96 random bits (they double as the SignalR group name) |
-| **Container Hardening**                 | ✅ Implemented  | API runs as non-root; SQL Server port bound to localhost; no passwords committed |
+| Area | What the code does |
+| --- | --- |
+| **Webhook signing** | HMAC-SHA256 signature and timestamp check, constant-time comparison, 8 KB body cap; the app refuses to start without `PayNet:Webhook:Secret` |
+| **Duplicate and racing callbacks** | Optimistic concurrency; the callback that loses a race is judged again, not dropped |
+| **Late payment** | A success for a cancelled shipment is recorded as `RefundDue` and logged |
+| **State rules** | Entities reject transitions that are not allowed |
+| **Input validation** | Length and format checks on the endpoints and on SignalR group names |
+| **Rate limiting** | Per client IP (10 requests/60s to create, 60/60s to read and on the webhook) |
+| **References** | PayNet references use 96 random bits; anyone who holds one can read that shipment |
+| **Containers** | API runs as non-root; the AI service port is not published; SQL Server is bound to localhost; `.env` files are kept out of images |
 
 ---
 
@@ -269,6 +257,8 @@ Create a `.env` file in the `RapidoLog.AiService/` directory:
 
 ```env
 GEMINI_API_KEY=your_google_gemini_api_key_here
+# Optional: models get retired, so you can change it without editing code
+# GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 ### 8. Run the AI Microservice
@@ -286,7 +276,7 @@ cp .env.example .env     # then edit .env: set MSSQL_SA_PASSWORD and PAYNET_WEBH
 docker compose up --build
 ```
 
-> This spins up all three services (API on `localhost:5001`, AI on `:8000`, SQL Server on `localhost:14333`) with health checks and volume persistence.
+> This starts all three services: the API on `localhost:5001` and SQL Server on `localhost:14333`. The AI service is only reachable by the API. SQL Server has a health check and keeps its data in a volume.
 
 ---
 
@@ -296,7 +286,11 @@ docker compose up --build
 dotnet test RapidoLog.slnx
 ```
 
-The suite covers the saga (success, failure, duplicates, unknown input, and two webhooks racing each other), webhook signature verification and request validation. It uses in-memory SQLite, so no SQL Server is needed. GitHub Actions runs it on every pull request and push to `main`.
+The suite covers the saga (success, failure, duplicates, unknown input, late payments and webhooks racing each other), the state rules, the address fallback, webhook signature verification and request validation. It uses in-memory SQLite, so no SQL Server is needed. GitHub Actions runs it, and the AI service's Python tests, on every pull request and push to `main`.
+
+```bash
+cd RapidoLog.AiService && python -m unittest discover
+```
 
 ---
 
@@ -407,8 +401,8 @@ RapidoLog/
 │   │   ├── Shipment.cs               # Rich domain model with state transitions
 │   │   └── PaymentTransaction.cs     # Payment lifecycle tracking
 │   ├── Enums/
-│   │   ├── ShipmentStatus.cs         # PendingPayment → Paid → ReadyForDispatch → Dispatched
-│   │   └── PaymentStatus.cs          # Pending → Success | Failed
+│   │   ├── ShipmentStatus.cs         # PendingPayment → ReadyForDispatch | Cancelled
+│   │   └── PaymentStatus.cs          # Pending → Success | Failed → RefundDue
 │   └── RapidoLog.Domain.csproj
 │
 ├── RapidoLog.Infrastructure/         # Infrastructure Layer — External I/O
@@ -421,7 +415,7 @@ RapidoLog/
 │   ├── DependencyInjection.cs        # Service registration & DI wiring
 │   └── RapidoLog.Infrastructure.csproj
 │
-├── RapidoLog.Tests/                  # xUnit: saga, concurrency, webhook security, validation
+├── RapidoLog.Tests/                  # xUnit: saga, concurrency, domain rules, security, validation
 │
 ├── RapidoLog.AiService/             # AI Microservice — Python/FastAPI
 │   ├── Dockerfile                    # Python 3.12-slim container image
@@ -441,13 +435,8 @@ RapidoLog/
 - [x] **Rate Limiting** — Native .NET fixed-window rate limiter, partitioned per client IP
 - [x] **API Security Hardening** — Signed webhooks, input validation, unguessable references, non-root container
 - [x] **Tests & CI** — xUnit suite and GitHub Actions
-- [x] **Real-Time Streaming** — SignalR hub for live shipment status push notifications
-- [ ] **Event Sourcing** — Full event replay capability for shipment state transitions
-- [ ] **Azure Service Bus** — Replace synchronous webhook with async message queues
+- [x] **Real-Time Streaming** — SignalR hub that pushes the payment result
 - [ ] **OpenTelemetry** — Distributed tracing across .NET and Python services
-- [ ] **Azure Key Vault Integration** — Production-grade HYOK secret management
-- [ ] **API Gateway** — YARP or Azure API Management for edge routing
-- [ ] **Post-Quantum TLS** — ML-KEM transport layer for payment channels
 
 ---
 
@@ -455,12 +444,14 @@ RapidoLog/
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
 
+The MIT license covers this repository's code only. [MediatR](https://github.com/LuckyPennySoftware/MediatR/blob/main/LICENSE.md) has its own licence (RPL-1.5 or commercial). A key, if you have one, goes in `MediatR:LicenseKey` through user secrets or an environment variable, never in git.
+
 ---
 
 <div align="center">
 
 **Built with 🇲🇾 for the Malaysian Fintech & Logistics Ecosystem**
 
-*Engineered to demonstrate enterprise-grade distributed systems design, regulatory awareness, and production-level software craftsmanship.*
+*A portfolio project about payment-driven workflows.*
 
 </div>

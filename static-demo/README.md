@@ -27,5 +27,5 @@ python3 -m http.server 8080   # or any static file server
 Import the repository, set **Root Directory** to `static-demo`, framework preset **Other**, and leave the build
 command empty. No environment variables are needed.
 
-> The address cleanup here is rule-based; the real service sends the text to Google Gemini 2.5 Flash.
+> The address cleanup here is rule-based; the real service sends the text to Google Gemini.
 > Payments are simulated — no real PayNet/DuitNow calls are made.

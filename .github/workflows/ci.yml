@@ -23,3 +23,18 @@ jobs:
       - run: dotnet build RapidoLog.slnx --configuration Release --no-restore
 
       - run: dotnet test RapidoLog.slnx --configuration Release --no-build
+
+  ai-service-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+        working-directory: RapidoLog.AiService
+
+      - run: python -m unittest discover
+        working-directory: RapidoLog.AiService

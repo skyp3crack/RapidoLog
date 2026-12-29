@@ -26,8 +26,11 @@ public class CreateShipmentCommandHandler : IRequestHandler<CreateShipmentComman
 
     public async Task<CreatedShipment> Handle(CreateShipmentCommand request, CancellationToken cancellationToken)
     {
-        var structuredAddress = await _aiRoutingService.ExtractAddressAsync(request.Destination); //Extract structured address components from AI microservice
-        var cleanDestination = $"{structuredAddress.Street}, { structuredAddress.Postcode}, {structuredAddress.City}, {structuredAddress.State}";//ormat the components into an enterprise-standard Malaysian address format.
+        var parsed = await _aiRoutingService.ExtractAddressAsync(request.Destination); //Extract structured address components from AI microservice
+        // Keep what the sender typed if the parser is unavailable, rather than losing the order.
+        var cleanDestination = parsed is null
+            ? request.Destination
+            : $"{parsed.Street}, {parsed.Postcode}, {parsed.City}, {parsed.State}"; //Malaysian address format
 
         var trackingNumber = $"MY-{Guid.NewGuid().ToString().Substring(0, 8).ToUpper()}";
         var shipment = new Shipment(trackingNumber, request.Origin,cleanDestination, request.TenantId);

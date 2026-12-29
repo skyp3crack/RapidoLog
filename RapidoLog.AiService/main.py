@@ -10,6 +10,12 @@ app = FastAPI(title="RapidoLog AI Extraction Engine")
 
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+def model_name() -> str:
+    """Models get retired, so the choice is a setting."""
+    return os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
+
 class StructuredAddress(BaseModel): #define pydantic model class for address
     street: str = Field(description="The Street name,building block,floor, or house number.")
     city: str = Field(description = "The city name or town in Malaysia")
@@ -36,12 +42,11 @@ async def extract_address(request: AddressRequest):
         3. Extract the accurate 5-digit postcode, city, and state.
         """
         response = client.models.generate_content(
-            model='gemini-2.5-flash',
+            model=model_name(),
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                response_schema=StructuredAddress,
-                temperature=0.1
+                response_schema=StructuredAddress
             ),
         )
         

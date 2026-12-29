@@ -27,8 +27,7 @@ services:
       context: ./RapidoLog.AiService
       dockerfile: Dockerfile
     container_name: rapidolog-ai
-    ports:
-      - "8000:8000"
+    # No published port: it has no authentication, and only the API needs it.
     env_file:
       - ./RapidoLog.AiService/.env
     networks:

@@ -5,5 +5,6 @@ public record  StructuredAddress(string Street, string City, string Postcode, st
 
 public interface IAiRoutingService
 {
-    Task<StructuredAddress>  ExtractAddressAsync(string rawAddress);   //LLm accept rawAddress and return it in the structuredAddress format 
+    //LLm accept rawAddress and return it in the structuredAddress format. Null when it cannot be parsed.
+    Task<StructuredAddress?> ExtractAddressAsync(string rawAddress);
 }

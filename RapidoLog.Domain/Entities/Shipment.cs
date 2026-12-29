@@ -24,21 +24,16 @@ public class Shipment
         Status = ShipmentStatus.PendingPayment; // Default starting state
     }
 
-    public void MarkAsReadyForDispatch() // Ensure this spelling is exact
-    {
-     Status = ShipmentStatus.ReadyForDispatch;
-    }  
+    public void MarkAsPaid() => Move(from: ShipmentStatus.PendingPayment, to: ShipmentStatus.Paid);
 
-    public void MarkAsPaid()
-    {
-        if( Status!= ShipmentStatus.PendingPayment)
-           throw new InvalidOperationException("Only pending shipments can be marked as paid.");
-        Status = ShipmentStatus.Paid; // allow us to change the status.
-        
-    }
+    public void MarkAsReadyForDispatch() => Move(from: ShipmentStatus.Paid, to: ShipmentStatus.ReadyForDispatch);
 
-    public void CancelShipment()
+    public void CancelShipment() => Move(from: ShipmentStatus.PendingPayment, to: ShipmentStatus.Cancelled);
+
+    private void Move(ShipmentStatus from, ShipmentStatus to)
     {
-        Status = ShipmentStatus.Cancelled;
+        if (Status != from)
+            throw new InvalidOperationException($"A shipment cannot go from {Status} to {to}.");
+        Status = to;
     }
 }
