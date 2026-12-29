@@ -51,13 +51,13 @@ Client Request → AI Address Extraction → Shipment Creation → Payment Initi
 
 ## 🌐 Live Demo
 
-A static, click-through demo lives in [`static-demo/`](static-demo/) — it re-implements the saga, Polly retries, SignalR feed and rate limiter in the browser so the system can be explored without running the .NET stack. See [`static-demo/README.md`](static-demo/README.md).
+A static, click-through demo lives in [`static-demo/`](static-demo/) — it re-implements a simplified version of the saga, Polly retries, SignalR feed and rate limiter in the browser so the system can be explored without running the .NET stack. See [`static-demo/README.md`](static-demo/README.md).
 
 ---
 
 ## 🏗️ System Architecture
 
-RapidoLog follows **Clean Architecture** principles with strict layer separation. Dependencies flow inward — outer layers depend on inner layers, never the reverse.
+RapidoLog follows **Clean Architecture** principles with layered separation. Dependencies flow inward — outer layers depend on inner layers, never the reverse.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
