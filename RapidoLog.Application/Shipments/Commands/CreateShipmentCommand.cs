@@ -7,9 +7,11 @@ using RapidoLog.Domain.Entities;
 
 namespace RapidoLog.Application.Shipments.Commands;
 
-public record CreateShipmentCommand(string Origin, string Destination, Guid TenantId) : IRequest<string>;
+public record CreateShipmentCommand(string Origin, string Destination, Guid TenantId) : IRequest<CreatedShipment>;
 
-public class CreateShipmentCommandHandler : IRequestHandler<CreateShipmentCommand, string>
+public record CreatedShipment(string PaymentUrl, ShipmentDetails Shipment);
+
+public class CreateShipmentCommandHandler : IRequestHandler<CreateShipmentCommand, CreatedShipment>
 {
     private readonly IAppDbContext _context;
     private readonly IPayNetService _payNetService;
@@ -22,7 +24,7 @@ public class CreateShipmentCommandHandler : IRequestHandler<CreateShipmentComman
         _aiRoutingService = aiRoutingService; //injected AiRoutingService via Constructor
     }
 
-    public async Task<string> Handle(CreateShipmentCommand request, CancellationToken cancellationToken)
+    public async Task<CreatedShipment> Handle(CreateShipmentCommand request, CancellationToken cancellationToken)
     {
         var structuredAddress = await _aiRoutingService.ExtractAddressAsync(request.Destination); //Extract structured address components from AI microservice
         var cleanDestination = $"{structuredAddress.Street}, { structuredAddress.Postcode}, {structuredAddress.City}, {structuredAddress.State}";//ormat the components into an enterprise-standard Malaysian address format.
@@ -40,7 +42,7 @@ public class CreateShipmentCommandHandler : IRequestHandler<CreateShipmentComman
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        // Return the URL
-        return payNetResponse.PaymentUrl;
+        // Return the payment link plus what the client needs to track the shipment
+        return new CreatedShipment(payNetResponse.PaymentUrl, ShipmentDetails.From(shipment, payNetResponse.ReferenceId));
     }
 }

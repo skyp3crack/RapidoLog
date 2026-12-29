@@ -247,7 +247,7 @@ cd RapidoLog.Api
 dotnet watch
 ```
 
-> The API will start on `http://localhost:5000` (or the port configured in `launchSettings.json`).
+> The API will start on `http://localhost:5298` (set in `launchSettings.json`).
 
 ### 6. Set Up the AI Microservice
 
@@ -286,7 +286,7 @@ cp .env.example .env     # then edit .env: set MSSQL_SA_PASSWORD and PAYNET_WEBH
 docker compose up --build
 ```
 
-> This spins up all three services (API on `:5000`, AI on `:8000`, SQL Server on `:1433`) with health checks and volume persistence.
+> This spins up all three services (API on `localhost:5001`, AI on `:8000`, SQL Server on `localhost:14333`) with health checks and volume persistence.
 
 ---
 
@@ -308,6 +308,8 @@ The suite covers the saga (success, failure, duplicates, unknown input, and two 
 | ------ | ------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `POST` | `/api/shipments`               | Create a new shipment & initiate payment                | `{ "origin": "string", "destination": "string", "tenantId": "guid" }`       |
 | `POST` | `/api/webhooks/paynet`         | Receive PayNet/DuitNow async payment webhook (**signed**, see below) | `{ "payNetReference": "string", "status": "SUCCESS \| FAILED" }`            |
+| `GET`  | `/api/shipments/{payNetReference}` | Read one shipment's tracking number, addresses and status | none |
+| `POST` | `/api/dev/shipments/{payNetReference}/payment` | **Development only.** Simulate the bank's answer without signing | `{ "status": "SUCCESS \| FAILED" }` |
 | `WS`   | `/hubs/shipment-tracking`      | SignalR WebSocket hub for real-time shipment tracking    | Connect via SignalR client SDK                                               |
 
 ### Python AI Microservice
@@ -319,7 +321,7 @@ The suite covers the saga (success, failure, duplicates, unknown input, and two 
 ### Example — Create Shipment
 
 ```bash
-curl -X POST http://localhost:5000/api/shipments \
+curl -X POST http://localhost:5298/api/shipments \
   -H "Content-Type: application/json" \
   -d '{
     "origin": "Kuala Lumpur",
@@ -333,7 +335,12 @@ curl -X POST http://localhost:5000/api/shipments \
 ```json
 {
   "message": "Shipment created successfully. Pending Payment.",
-  "payNetUrl": "https://sandbox.duitnow.my/checkout?ref=PAYNET-3F9A1C07B2D4E5F6A7B8C9D0&amt=15.00"
+  "payNetUrl": "https://sandbox.duitnow.my/checkout?ref=PAYNET-3F9A1C07B2D4E5F6A7B8C9D0&amt=15.00",
+  "payNetReference": "PAYNET-3F9A1C07B2D4E5F6A7B8C9D0",
+  "trackingNumber": "MY-9C2B41AF",
+  "origin": "Kuala Lumpur",
+  "destination": "Blok A-12-3 Kondominium Seri Maya, Jalan PJS 10/32, 46150, Petaling Jaya, Selangor",
+  "status": "PendingPayment"
 }
 ```
 
@@ -347,7 +354,7 @@ BODY='{"payNetReference":"PAYNET-3F9A1C07B2D4E5F6A7B8C9D0","status":"SUCCESS"}'
 TS=$(date +%s)
 SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
 
-curl -X POST http://localhost:5000/api/webhooks/paynet \
+curl -X POST http://localhost:5298/api/webhooks/paynet \
   -H "Content-Type: application/json" \
   -H "X-PayNet-Timestamp: $TS" \
   -H "X-PayNet-Signature: sha256=$SIG" \
@@ -372,7 +379,9 @@ RapidoLog/
 ├── docker-compose.yml                # Full-stack orchestration (API + AI + SQL Server)
 │
 ├── RapidoLog.Api/                    # Presentation Layer — Minimal API endpoints
-│   ├── Program.cs                    # App bootstrap, DI wiring, rate limiting, SignalR, routes
+│   ├── Program.cs                    # App bootstrap and startup checks
+│   ├── ApiSetup.cs                   # DI wiring, rate limiting and request pipeline
+│   ├── Endpoints/                    # HTTP routes and the SignalR hub mapping
 │   ├── Security/                     # Webhook HMAC signing, options and middleware
 │   ├── Validation/                   # Request validation for public endpoints
 │   ├── Hubs/
@@ -387,6 +396,7 @@ RapidoLog/
 │   │       ├── IPayNetService.cs      # Payment gateway contract
 │   │       └── IAiRoutingService.cs   # AI extraction contract
 │   ├── Shipments/
+│   │   ├── Queries/GetShipmentQuery.cs
 │   │   └── Commands/
 │   │       ├── CreateShipmentCommand.cs            # Shipment creation + payment initiation
 │   │       └── ProcessPaymentWebHookCommand.cs     # Saga engine — webhook resolution
