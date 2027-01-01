@@ -1,0 +1,8 @@
+# Secrets and local files must not be copied into the image.
+.env
+.env.*
+.venv
+venv
+__pycache__
+*.pyc
+test_*.py

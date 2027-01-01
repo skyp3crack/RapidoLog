@@ -19,7 +19,7 @@ public class PayNetSimulatorService : IPayNetService
             onRetry:(exception,timeSpan,retryCount,context)=>
             {
                 Console.ForegroundColor= ConsoleColor.Yellow; //Log warning to console to track transparency during execution flaking
-                Console.WriteLine($"[RMiT Warning] PayNet Gateway time out. Retry #{retryCount} after {timeSpan.Seconds}s. Error: {exception.Message}");
+                Console.WriteLine($"[PayNet retry] PayNet Gateway time out. Retry #{retryCount} after {timeSpan.Seconds}s. Error: {exception.Message}");
                 Console.ResetColor();
             });
         return await retryPolicy.ExecuteAsync(async ()=>

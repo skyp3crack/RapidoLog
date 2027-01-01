@@ -40,7 +40,7 @@ export const getDb = () => {
 const save = () => safe(() => localStorage.setItem(DB_KEY, JSON.stringify(db)));
 export const resetDb = () => { db = undefined; safe(() => localStorage.removeItem(DB_KEY)); getDb(); };
 
-// ─── AI address extraction (stand-in for FastAPI + Gemini 2.5 Flash) ──────────
+// ─── AI address extraction (stand-in for FastAPI + Gemini) ──────────
 const STATES = [
   ['Kuala Lumpur', ['kuala lumpur', 'wp kl', 'w.p. kuala lumpur', 'wilayah persekutuan kuala lumpur', 'kl']],
   ['Selangor', ['selangor', 'sel', 'slgr']],
@@ -191,7 +191,7 @@ export async function createShipment({ origin, destination, tenantId }, trace) {
   trace('Domain', `new Shipment(${trackingNumber}) — status ${shipment.status}`, 'info');
   trace('PayNet', 'GeneratePaymentLinkAsync(15.00) with Polly retry (3×, exponential backoff)', 'info');
   const link = await generatePaymentLink(15, ({ retry, waitSeconds, message }) =>
-    trace('PayNet', `[RMiT Warning] PayNet Gateway time out. Retry #${retry} after ${waitSeconds}s. Error: ${message}`, 'warn'));
+    trace('PayNet', `[PayNet retry] PayNet Gateway time out. Retry #${retry} after ${waitSeconds}s. Error: ${message}`, 'warn'));
   trace('PayNet', `Gateway OK after ${link.attempts} attempt(s) → ${link.referenceId}`, 'ok');
   const tx = { id: uuid(), shipmentId: shipment.id, amount: 15.0, payNetReference: link.referenceId, status: PaymentStatus.Pending };
   const d = getDb();

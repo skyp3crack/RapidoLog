@@ -48,18 +48,19 @@ public static class ShipmentEndpoints
         }).RequireRateLimiting(RateLimitPolicies.ReadShipment);
 
         // Bank Negara / PayNet sends us an asynchronous background update (The Webhook)
-        app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command, IMediator mediator, IHubContext<ShipmentTrackingHub> hubContext) =>
+        app.MapPost("/api/webhooks/paynet", async (ProcessPaymentWebHookCommand command, IMediator mediator, IHubContext<ShipmentTrackingHub> hubContext, ILoggerFactory loggers) =>
         {
             var errors = RequestValidation.Validate(command);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
 
-            var outcome = await ProcessPaymentAsync(command, mediator, hubContext);
+            var outcome = await ProcessPaymentAsync(command, mediator, hubContext, loggers);
 
             return outcome switch
             {
                 WebhookOutcome.Processed => Results.Ok(new { Status = "Webhook processed and Saga updated." }),
                 // Acknowledge duplicates so PayNet stops retrying
                 WebhookOutcome.AlreadyProcessed => Results.Ok(new { Status = "Webhook already processed." }),
+                WebhookOutcome.RefundDue => Results.Ok(new { Status = "Payment received for a cancelled shipment. Marked for refund." }),
                 _ => Results.BadRequest(new { Error = "Invalid transaction reference or shipment not found." })
             };
         }).RequireRateLimiting(RateLimitPolicies.Webhook)
@@ -73,13 +74,14 @@ public static class ShipmentEndpoints
                 string payNetReference,
                 SimulatePaymentRequest request,
                 IMediator mediator,
-                IHubContext<ShipmentTrackingHub> hubContext) =>
+                IHubContext<ShipmentTrackingHub> hubContext,
+                ILoggerFactory loggers) =>
             {
                 var command = new ProcessPaymentWebHookCommand(payNetReference, request.Status);
                 var errors = RequestValidation.Validate(command);
                 if (errors.Count > 0) return Results.ValidationProblem(errors);
 
-                var outcome = await ProcessPaymentAsync(command, mediator, hubContext);
+                var outcome = await ProcessPaymentAsync(command, mediator, hubContext, loggers);
                 if (outcome == WebhookOutcome.UnknownReference) return Results.NotFound();
 
                 // Return the current state, whether this call or an earlier one decided it.
@@ -95,9 +97,15 @@ public static class ShipmentEndpoints
     private static async Task<WebhookOutcome> ProcessPaymentAsync(
         ProcessPaymentWebHookCommand command,
         IMediator mediator,
-        IHubContext<ShipmentTrackingHub> hubContext)
+        IHubContext<ShipmentTrackingHub> hubContext,
+        ILoggerFactory loggers)
     {
         var outcome = await mediator.Send(command);
+
+        // Not broadcast: the shipment stays cancelled. Someone has to return the money.
+        if (outcome == WebhookOutcome.RefundDue)
+            loggers.CreateLogger("Payments").LogWarning(
+                "Refund due: payment {Reference} succeeded after its shipment was cancelled.", command.PayNetReference);
 
         if (outcome == WebhookOutcome.Processed)
         {

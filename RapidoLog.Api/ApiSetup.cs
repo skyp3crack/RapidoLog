@@ -20,7 +20,11 @@ public static class ApiSetup
     {
         // Scan our Application layer for commands and queries
         services.AddMediatR(cfg =>
-            cfg.RegisterServicesFromAssembly(typeof(CreateShipmentCommand).Assembly));
+        {
+            // MediatR is licensed separately from this repository. Keep a key out of git.
+            cfg.LicenseKey = configuration["MediatR:LicenseKey"];
+            cfg.RegisterServicesFromAssembly(typeof(CreateShipmentCommand).Assembly);
+        });
 
         // SignalR for real-time shipment tracking
         services.AddSignalR();
@@ -30,7 +34,7 @@ public static class ApiSetup
         services.AddSingleton(TimeProvider.System);
         services.AddProblemDetails();
 
-        // Rate limiting (DDoS mitigation / RMiT compliance), partitioned per client IP,
+        // Rate limiting (limits abuse), partitioned per client IP,
         // so one noisy client cannot exhaust everyone else's quota.
         // Behind a reverse proxy, enable ForwardedHeaders first so RemoteIpAddress is the real client.
         services.AddRateLimiter(options =>

@@ -57,7 +57,7 @@
 
         <section class="card" id="rate-card">
           <div class="card-head"><h2><span class="num">3</span> Rate limiter</h2><code class="route">FixedPolicy · 10 req / 60 s · queue 2</code></div>
-          <p class="muted">Every endpoint shares one fixed-window limiter (DDoS mitigation, RMiT-aligned). Fire a burst of 14 calls: the first 10 pass, the next 2 wait in the queue for the next window, the rest are rejected with <b>429</b>.</p>
+          <p class="muted">For simplicity this demo shares one fixed-window limiter (the real API limits each endpoint per client IP). Fire a burst of 14 calls: the first 10 pass, the next 2 wait in the queue for the next window, the rest are rejected with <b>429</b>.</p>
           <div class="gauge"><div id="gauge-fill"></div></div>
           <div class="muted small" id="gauge-text"></div>
           <div class="row"><button class="btn primary" id="burst">Burst test (14 calls)</button><button class="btn ghost" id="limiter-reset">Reset window</button></div>
